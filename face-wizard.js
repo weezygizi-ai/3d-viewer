@@ -230,11 +230,7 @@ function renderStep3() {
     f.frameFace('front');
     render();
   });
-  $('#wiz-done')?.addEventListener('click', () => {
-    $('#face')?.classList.add('collapsed');
-    $('#face')?.querySelector('.collapse-btn')?.setAttribute('aria-expanded', 'false');
-    render();
-  });
+  $('#wiz-done')?.addEventListener('click', finishWizard);
   $('#wiz-heat')?.addEventListener('click', (e) => {
     const on = e.currentTarget.classList.toggle('active');
     const ed = viewer().editor;
@@ -243,6 +239,60 @@ function renderStep3() {
     if (def) ed.selectByName?.(def.name);
     ed.setHeat?.(on);
   });
+}
+
+
+function wizToast(msg, ms = 3500) {
+  const el = $('#toast');
+  if (!el) return;
+  el.textContent = msg;
+  el.classList.remove('hidden');
+  clearTimeout(wizToast.t);
+  wizToast.t = setTimeout(() => el.classList.add('hidden'), ms);
+}
+function wizError(msg, ms = 7000) {
+  const el = $('#error');
+  if (!el) { wizToast(msg, ms); return; }
+  el.textContent = msg;
+  el.classList.remove('hidden');
+  clearTimeout(wizError.t);
+  wizError.t = setTimeout(() => el.classList.add('hidden'), ms);
+}
+
+// „Fertig ✓“: Rig abschließen, in „Meine Modelle“ sichern, Assistent schließen.
+let finishing = false;
+async function finishWizard() {
+  if (finishing) return;
+  const btn = $('#wiz-done');
+  const f = face();
+  try {
+    if (!f) throw new Error('Gesichts-Modul nicht geladen');
+    finishing = true;
+    if (btn) { btn.disabled = true; btn.textContent = 'Speichere …'; }
+    if (!f.faceBones || !f.faceBones().length) throw new Error('Keine Gesichtsknochen vorhanden');
+    // Regler zurücksetzen, damit das Modell in Ruhepose gespeichert wird
+    f.setWiz({ sliders: {} });
+    f.applyBoneSliders?.();
+    let saved = false;
+    try {
+      const base = ($('#filename')?.textContent || 'Modell').replace(/\.(glb|gltf|fbx|vrm)$/i, '').trim() || 'Modell';
+      const id = await viewer().library?.saveCurrent?.(base + ' (Rig)');
+      saved = id !== null && id !== undefined;
+    } catch (err) {
+      console.warn(err);
+      wizError('Speichern in „Meine Modelle“ ist fehlgeschlagen: ' + ((err && err.message) || err) + '\nDas Rig ist trotzdem fertig – bitte oben auf den Download-Pfeil tippen und als GLB sichern.');
+    }
+    f.exit();
+    if (saved) wizToast('Rig fertig ✓ – Gesichtsknochen sind im Modell und in „Meine Modelle“ gespeichert.', 4500);
+    else wizToast('Rig fertig ✓ – zum Sichern oben auf den Download-Pfeil tippen.', 4500);
+  } catch (err) {
+    console.error(err);
+    wizError('„Fertig“ hat nicht geklappt: ' + ((err && err.message) || err));
+  } finally {
+    finishing = false;
+    const b = $('#wiz-done');
+    if (b) { b.disabled = false; b.textContent = 'Fertig ✓'; }
+  }
 }
 
 function renderPips() {

@@ -1,5 +1,5 @@
 // Service Worker: speichert die App für die Offline-Nutzung.
-const CACHE = '3d-viewer-v7';
+const CACHE = '3d-viewer-v8';
 const ASSETS = [
   './',
   './app.js',
