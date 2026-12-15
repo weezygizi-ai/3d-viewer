@@ -11,6 +11,7 @@ import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 import * as WebGLTextureUtils from 'three/addons/utils/WebGLTextureUtils.js';
 import { initFace, arkitCanon } from './face.js';
 import { initVrm } from './vrm.js';
+import { initBody } from './body-rig.js';
 
 const $ = (s) => document.querySelector(s);
 const canvas = $('#view');
@@ -251,6 +252,7 @@ function setModel(root, animations, name, vrmObj = null) {
   model.updateMatrixWorld(true);
   editor.capture(); // Originalpose der Knochen merken (vor der Animation)
   face?.onModel();
+  body?.onModel();
 
   if (clips.length) {
     mixer = new THREE.AnimationMixer(model);
@@ -468,8 +470,9 @@ function toggleSkeleton(on) {
 const actions = {
   open: () => fileInput.click(),
   info: () => $('#info').classList.toggle('hidden'),
-  edit: () => { vrmMod.close(); editor.toggle(); },
-  face: () => { vrmMod.close(); face.toggle(); },
+  edit: () => { vrmMod.close(); body?.exit(); editor.toggle(); },
+  face: () => { vrmMod.close(); body?.exit(); face.toggle(); },
+  body: () => { vrmMod.close(); face?.exit(); body.toggle(); },
   vrm: () => vrmMod.toggle(),
   export: () => exportGLB(),
   library: () => library.show(),
@@ -576,6 +579,7 @@ renderer.setAnimationLoop(() => {
   if (mixer && !animFrozen) mixer.update(dt);
   editor.update();
   face?.update(dt);
+  body?.update();
   if (!face?.active) vrmMod?.update(dt);
   updateTimeUI();
   controls.update();
@@ -593,7 +597,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
 let animFrozen = false; // true = Animation angehalten, damit bearbeitete Pose sichtbar bleibt
 let baseClips = [];     // Clips wie geladen; `clips` = ggf. an das bearbeitete Rig angepasst
 let rigDirty = false;   // Rig wurde geändert -> Clips beim nächsten Abspielen neu aufbauen
-let face = null, vrmMod = null;        // Gesichts-Modus (face.js)
+let face = null, vrmMod = null, body = null;        // Gesichts-Modus (face.js)
 const editor = (() => {
   const st = {
     active: false, bones: [], editable: [], original: new Map(), origInverses: new Map(),
@@ -1251,6 +1255,7 @@ const editor = (() => {
   function enter() {
     if (!model) { showError('Bitte zuerst ein Modell öffnen.', 2500); return; }
     face?.exit();
+    body?.exit();
     if (!st.bones.length) { showError('Dieses Modell hat keine Knochen/Gelenke zum Bearbeiten.', 3500); return; }
     st.active = true;
     animFrozen = true;
@@ -1470,7 +1475,7 @@ function restPose(on) {
 }
 vrmMod = initVrm({
   $, makeLoader: makeGltfLoader, showToast: (...a) => showToast(...a), showError, getModel: () => model, setToolActive,
-  closeOthers: () => { editor.exit(); face?.exit(); },
+  closeOthers: () => { editor.exit(); face?.exit(); body?.exit(); },
   onMorphsChanged: () => { if (model) buildInfo($('#filename').textContent); },
 });
 face = initFace({
@@ -1478,6 +1483,18 @@ face = initFace({
   getModel: () => model, restPose, setToolActive, markAnimDirty: () => { rigDirty = true; },
   refreshInfo: () => { if (model) buildInfo($('#filename').textContent); },
   landmarkHints: () => vrmMod?.faceHints(),
+});
+
+body = initBody({
+  scene, camera, canvas, controls, holder, $, showToast: (...a) => showToast(...a), showError, setLoading,
+  getModel: () => model, setToolActive, editor,
+  editorActive: () => editor.active,
+  refreshInfo: () => { if (model) buildInfo($('#filename').textContent); },
+  afterRigChange: () => { editor.capture(); editor.structureChanged(); face?.onModel(); if (model) buildInfo($('#filename').textContent); },
+  reframe: () => frameModel(true),
+  closeOthers: () => { editor.exit(); face?.exit(); vrmMod?.close(); },
+  saveToLibrary: (name) => library.saveCurrent(name),
+  openFace: () => { vrmMod.close(); face.toggle(); },
 });
 
 function rebuildAnimation() {
@@ -1532,6 +1549,7 @@ async function exportGLB(opts = {}) {
   const heatWas = editor.suspendHeat();
   const swaps = [];
   const wireMats = [];
+  const nameSwaps = [];
   let vrmRestore = null;
   try {
     vrmRestore = vrmMod.beforeExport(model); // MToon -> Unlit, Outlines weglassen
@@ -1544,6 +1562,8 @@ async function exportGLB(opts = {}) {
       out.forEach((m) => { if (m.wireframe) { wireMats.push(m); m.wireframe = false; } });
       if (changed) { swaps.push([o, o.material]); o.material = Array.isArray(o.material) ? out : out[0]; }
     });
+    // GLTFLoader entfernt ':' aus Knochennamen – für den Export wieder herstellen (mixamorig:Hips)
+    model.traverse((o) => { const n = o.userData && o.userData.name; if (o.isBone && typeof n === 'string' && n !== o.name && n.includes(':')) { nameSwaps.push([o, o.name]); o.name = n; } });
     face?.beforeExport();
     model.updateMatrixWorld(true);
     const exporter = new GLTFExporter();
@@ -1567,6 +1587,7 @@ async function exportGLB(opts = {}) {
       o.material = mat;
     }
     wireMats.forEach((m) => { m.wireframe = true; });
+    nameSwaps.forEach(([o, n]) => { o.name = n; });
     vrmRestore?.();
     editor.resumeHeat(heatWas);
     setLoading(false);
@@ -1758,4 +1779,4 @@ function showToast(msg, ms = 2500) {
 }
 
 // Für Tests
-window.__viewer = { get vrm() { return vrmMod; }, camera, controls, get clips() { return clips.map((c) => c.name); }, get model() { return model; }, openFiles, editor, face, exportGLB, library, THREE, GLTFLoader, get mixer() { return mixer; }, get action() { return action; }, get rawClips() { return clips; }, get baseClips() { return baseClips; } };
+window.__viewer = { get body() { return body; }, get vrm() { return vrmMod; }, camera, controls, get clips() { return clips.map((c) => c.name); }, get model() { return model; }, openFiles, editor, face, exportGLB, library, THREE, GLTFLoader, get mixer() { return mixer; }, get action() { return action; }, get rawClips() { return clips; }, get baseClips() { return baseClips; } };

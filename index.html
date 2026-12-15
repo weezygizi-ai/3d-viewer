@@ -267,6 +267,31 @@
       </div>
       <input id="f-audio" type="file" accept="audio/*" hidden>
     </div>
+    <div id="body" class="editor face collapsible hidden">
+      <div class="ed-row panel-head">
+        <span class="wiz-title">Körper</span>
+        <div class="wiz-pips" aria-label="Schritte">
+          <button type="button" class="wiz-pip" data-goto="1">1</button>
+          <span class="wiz-rail" data-rail="1"></span>
+          <button type="button" class="wiz-pip" data-goto="2">2</button>
+          <span class="wiz-rail" data-rail="2"></span>
+          <button type="button" class="wiz-pip" data-goto="3">3</button>
+        </div>
+        <button id="b-undo" class="icon-btn small" disabled title="Rückgängig" aria-label="Rückgängig"><svg viewBox="0 0 24 24"><path d="M12.5 8c-2.65 0-5.05 1-6.9 2.6L2 7v9h9l-3.62-3.62A7.95 7.95 0 0 1 20.2 16l2.37-.78A10.5 10.5 0 0 0 12.5 8z"/></svg></button>
+        <button id="b-redo" class="icon-btn small" disabled title="Wiederholen" aria-label="Wiederholen"><svg viewBox="0 0 24 24"><path d="M11.5 8c2.65 0 5.05 1 6.9 2.6L22 7v9h-9l3.62-3.62A7.95 7.95 0 0 0 3.8 16l-2.37-.78A10.5 10.5 0 0 1 11.5 8z"/></svg></button>
+        <button class="icon-btn small collapse-btn" aria-expanded="true" title="Minimieren" aria-label="Minimieren"><svg viewBox="0 0 24 24"><path d="M7.4 8.6 12 13.2l4.6-4.6L18 10l-6 6-6-6z"/></svg></button>
+        <button id="body-close" class="icon-btn small" title="Körper-Rig beenden" aria-label="Körper-Rig beenden"><svg viewBox="0 0 24 24"><path d="M19 6.4 17.6 5 12 10.6 6.4 5 5 6.4 10.6 12 5 17.6 6.4 19 12 13.4 17.6 19 19 17.6 13.4 12z"/></svg></button>
+      </div>
+      <div class="face-body">
+        <section id="body-s1" class="wiz-pane"></section>
+        <section id="body-s2" class="wiz-pane hidden"></section>
+        <section id="body-s3" class="wiz-pane hidden"></section>
+      </div>
+      <div class="ed-row">
+        <button class="primary ed-export" data-action="export">Als GLB herunterladen</button>
+        <button class="secondary ed-export" data-action="save">In App speichern</button>
+      </div>
+    </div>
     <nav class="tools">
       <button class="tool" data-action="reset"><svg viewBox="0 0 24 24"><path d="M12 5V1L7 6l5 5V7a6 6 0 1 1-6 6H4a8 8 0 1 0 8-8z"/></svg><span>Ansicht</span></button>
       <button class="tool" data-action="wireframe" data-toggle><svg viewBox="0 0 24 24"><path d="M12 2 3 7v10l9 5 9-5V7l-9-5zm0 2.3 6.7 3.7L12 11.7 5.3 8 12 4.3zM5 9.7l6 3.3v6.7l-6-3.3V9.7zm8 10V13l6-3.3v6.7l-6 3.3z"/></svg><span>Gitternetz</span></button>
@@ -274,6 +299,7 @@
       <button class="tool active" data-action="grid" data-toggle><svg viewBox="0 0 24 24"><path d="M3 3h18v18H3V3zm2 2v4h4V5H5zm6 0v4h2V5h-2zm4 0v4h4V5h-4zM5 11v2h4v-2H5zm6 0v2h2v-2h-2zm4 0v2h4v-2h-4zM5 15v4h4v-4H5zm6 0v4h2v-4h-2zm4 0v4h4v-4h-4z"/></svg><span>Boden</span></button>
       <button class="tool" data-action="bg"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18V3z"/><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/></svg><span>Hell/Dunkel</span></button>
       <button class="tool" data-action="edit" data-toggle><svg viewBox="0 0 24 24"><circle cx="6" cy="18" r="2.5"/><circle cx="12" cy="10" r="2.5"/><circle cx="19" cy="5" r="2.5"/><path d="M6 18l6-8 7-5" stroke="currentColor" stroke-width="2" fill="none"/></svg><span>Gelenke</span></button>
+      <button class="tool" data-action="body" data-toggle><svg viewBox="0 0 24 24"><path d="M12 2a2.2 2.2 0 1 1 0 4.4A2.2 2.2 0 0 1 12 2zm-1 5.6h2l4.6 1.2-.5 1.9-3.1-.8V22h-2v-6.5h-1V22H9V9.9l-3.1.8-.5-1.9L10 7.6z"/></svg><span>Körper</span></button>
       <button class="tool" data-action="face" data-toggle><svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 18a8 8 0 1 1 0-16 8 8 0 0 1 0 16zm-3.5-9a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zm7 0a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zM12 17.5c2.3 0 4.3-1.4 5.1-3.5H6.9c.8 2.1 2.8 3.5 5.1 3.5z"/></svg><span>Gesicht</span></button>
       <button id="vrm-tool" class="tool hidden" data-action="vrm" data-toggle><svg viewBox="0 0 24 24"><path d="M12 2a5 5 0 0 1 5 5v1a5 5 0 0 1-10 0V7a5 5 0 0 1 5-5zm-2.5 6.2a1 1 0 1 0 0-2 1 1 0 0 0 0 2zm5 0a1 1 0 1 0 0-2 1 1 0 0 0 0 2zM12 11c1 0 1.8-.5 2.2-1.2H9.8C10.2 10.5 11 11 12 11zM4 22c0-4 3.6-7 8-7s8 3 8 7H4z"/></svg><span>VRM</span></button>
       <button class="tool" data-action="fullscreen"><svg viewBox="0 0 24 24"><path d="M4 4h6v2H6v4H4V4zm10 0h6v6h-2V6h-4V4zM4 14h2v4h4v2H4v-6zm14 0h2v6h-6v-2h4v-4z"/></svg><span>Vollbild</span></button>
@@ -312,6 +338,7 @@
 
   <input id="file" type="file" multiple hidden>
 
+  <div id="body-layer" class="hidden"><svg id="body-lines"></svg><div id="body-handles"></div></div>
   <div id="wiz-layer" class="hidden"><svg id="wiz-lines"></svg><div id="wiz-handles"></div></div>
   <script type="module" src="app.js"></script>
   <script type="module" src="face-wizard.js"></script>
