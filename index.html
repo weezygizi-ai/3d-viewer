@@ -300,6 +300,7 @@
       <button class="tool" data-action="bg"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18V3z"/><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/></svg><span>Hell/Dunkel</span></button>
       <button class="tool" data-action="edit" data-toggle><svg viewBox="0 0 24 24"><circle cx="6" cy="18" r="2.5"/><circle cx="12" cy="10" r="2.5"/><circle cx="19" cy="5" r="2.5"/><path d="M6 18l6-8 7-5" stroke="currentColor" stroke-width="2" fill="none"/></svg><span>Gelenke</span></button>
       <button class="tool" data-action="body" data-toggle><svg viewBox="0 0 24 24"><path d="M12 2a2.2 2.2 0 1 1 0 4.4A2.2 2.2 0 0 1 12 2zm-1 5.6h2l4.6 1.2-.5 1.9-3.1-.8V22h-2v-6.5h-1V22H9V9.9l-3.1.8-.5-1.9L10 7.6z"/></svg><span>Körper</span></button>
+      <button class="tool" data-action="animload"><svg viewBox="0 0 24 24"><path d="M4 4h2v16H4zm14 0h2v16h-2zM8 6l9 6-9 6z"/></svg><span>Animation</span></button>
       <button class="tool" data-action="face" data-toggle><svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 18a8 8 0 1 1 0-16 8 8 0 0 1 0 16zm-3.5-9a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zm7 0a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zM12 17.5c2.3 0 4.3-1.4 5.1-3.5H6.9c.8 2.1 2.8 3.5 5.1 3.5z"/></svg><span>Gesicht</span></button>
       <button id="vrm-tool" class="tool hidden" data-action="vrm" data-toggle><svg viewBox="0 0 24 24"><path d="M12 2a5 5 0 0 1 5 5v1a5 5 0 0 1-10 0V7a5 5 0 0 1 5-5zm-2.5 6.2a1 1 0 1 0 0-2 1 1 0 0 0 0 2zm5 0a1 1 0 1 0 0-2 1 1 0 0 0 0 2zM12 11c1 0 1.8-.5 2.2-1.2H9.8C10.2 10.5 11 11 12 11zM4 22c0-4 3.6-7 8-7s8 3 8 7H4z"/></svg><span>VRM</span></button>
       <button class="tool" data-action="fullscreen"><svg viewBox="0 0 24 24"><path d="M4 4h6v2H6v4H4V4zm10 0h6v6h-2V6h-4V4zM4 14h2v4h4v2H4v-6zm14 0h2v6h-6v-2h4v-4z"/></svg><span>Vollbild</span></button>
@@ -337,6 +338,7 @@
   <div id="toast" class="toast ok hidden" role="status"></div>
 
   <input id="file" type="file" multiple hidden>
+  <input id="anim-file" type="file" hidden>
 
   <div id="body-layer" class="hidden"><svg id="body-lines"></svg><div id="body-handles"></div></div>
   <div id="wiz-layer" class="hidden"><svg id="wiz-lines"></svg><div id="wiz-handles"></div></div>

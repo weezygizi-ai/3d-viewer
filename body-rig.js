@@ -109,7 +109,7 @@ export function boneDefs(M, R, fingers) {
 export const SKELETONS = {
   mixamo: { label: 'Mixamo', hint: 'mixamorig:Hips … = Mixamo-Standard (65 Knochen mit Fingern). Identisch zu Tripo „mixamo“ und Meshys Standard-Vorlage „mixamo“. Empfohlen.' },
   unity: { label: 'Unity/VRM', hint: 'Hips, Spine, Chest, UpperChest, LeftUpperArm … = Unity-Humanoid-Namen (wie Meshy „unity_humanoid“, Tripo „unity“/„vrm“).' },
-  tripo: { label: 'Tripo', hint: 'BoneRoot, Hip, Pelvis, Waist, Spine01, L_Thigh … = Tripos eigene Namen (ohne Twist-/Share-Knochen).' },
+  tripo: { label: 'Tripo', hint: 'Tripos eigenes Skelett: 79 Gelenke (BoneRoot, Hip, Pelvis, Waist, Spine01, L_Thigh, L_Upperarm, Finger …), Achsen wie bei Tripo. Für Tripo-Animationen und KI-Animationen.' },
   mixamoNoColon: { label: 'ohne „:“', hint: 'mixamorigHips … = Mixamo ohne Doppelpunkt, falls ein Programm den Doppelpunkt nicht mag.' },
 };
 const UNITY_FINGER = { Index: 'Index', Middle: 'Middle', Ring: 'Ring', Pinky: 'Little', Thumb: 'Thumb' };
@@ -136,25 +136,93 @@ function skelName(key, preset) {
   return 'mixamorig:' + key;
 }
 // Setzt d.name an jede Definition und passt für „tripo“ die Hierarchie an (BoneRoot, Pelvis, NeckTwist02; Spitzen-Knochen entfallen).
+// Ruhe-Ausrichtung wie bei Tripo: lokale Y-Achse zeigt zum Kind, X nach vorne (+Z), Z = X × Y
+function restQuatFor(dir) {
+  const Y = norm3(dir);
+  let f = [0, 0, 1];
+  if (Math.abs(dot3(Y, f)) > 0.95) f = [0, 1, 0];
+  const X = norm3(sub3(f, mul3(Y, dot3(f, Y))));
+  const Z = cross3(X, Y);
+  const m = new THREE.Matrix4().makeBasis(new THREE.Vector3(...X), new THREE.Vector3(...Y), new THREE.Vector3(...Z));
+  const q = new THREE.Quaternion().setFromRotationMatrix(m);
+  return [q.x, q.y, q.z, q.w];
+}
+// Tripo-Skelett (79 Gelenke wie Tripos eigenes Rig): BoneRoot › Hip › Pelvis › Beine, Hip › Waist › Spine01 › Spine02 › …,
+// Twist-/Share-/Augen-Knochen ohne Gewicht, dazu „neutral_bone“.
+function tripoDefs(defs) {
+  const by = new Map(defs.map((d) => [d.key, d]));
+  const hips = by.get('Hips');
+  const out = [];
+  const push = (d) => { out.push(d); by.set(d.key, d); return d; };
+  const synth = (key, parent, pos, tail) => push({ key, parent, pos, leaf: true, tail: tail || pos, synth: true });
+  const up = (p, h) => add3(p, [0, h, 0]);
+  const segLen = len3(sub3(hips.tail, hips.pos)) || 0.05;
+  synth('BoneRoot', null, up(hips.pos, -0.03 * segLen), hips.pos);
+  hips.parent = 'BoneRoot'; push(hips);
+  const legs = defs.filter((d) => /^(Left|Right)(UpLeg|Leg|Foot|ToeBase)$/.test(d.key));
+  if (legs.length) synth('Pelvis', 'Hips', up(hips.pos, 0.15 * segLen), (by.get('LeftUpLeg') || by.get('RightUpLeg') || hips).pos);
+  const twist = (seg, base) => {
+    if (!seg) return;
+    const a = seg.pos, b = seg.tail;
+    const t1 = synth(base + 'Twist01', seg.key, lerp3(a, b, 0.5), b);
+    synth(base + 'Twist02', t1.key, b.slice(), add3(b, mul3(sub3(b, a), 0.2)));
+  };
+  for (const S of ['Left', 'Right']) {
+    const P = S === 'Left' ? 'L_' : 'R_';
+    const th = by.get(S + 'UpLeg');
+    if (!th) continue;
+    th.parent = 'Pelvis'; push(th);
+    const calf = by.get(S + 'Leg'), foot = by.get(S + 'Foot'), toe = by.get(S + 'ToeBase');
+    if (calf) push(calf);
+    if (foot) push(foot);
+    if (toe) push(toe);
+    if (calf) { twist(calf, P + 'Calf'); synth(P + 'KneeShareBone', calf.key, calf.pos.slice(), add3(calf.pos, [0, 0, 0.02 * segLen])); }
+    twist(th, P + 'Thigh');
+  }
+  for (const k of ['Spine', 'Spine1', 'Spine2']) if (by.get(k)) push(by.get(k));
+  const neck = by.get('Neck'), head = by.get('Head'), top = by.get('HeadTop_End');
+  if (neck && head) {
+    push(neck);
+    synth('NeckTwist02', 'Neck', lerp3(neck.pos, head.pos, 0.5), head.pos);
+    head.parent = 'NeckTwist02'; push(head);
+    const tp = top ? top.pos : up(head.pos, 0.2);
+    const hl = len3(sub3(tp, head.pos)) || 0.1;
+    const fb = synth('FacialBone', 'Head', lerp3(head.pos, tp, 0.4), tp);
+    synth('R_Eye', 'FacialBone', add3(fb.pos, [-0.2 * hl, 0, 0.3 * hl]), add3(fb.pos, [-0.2 * hl, 0, 0.5 * hl]));
+    synth('L_Eye', 'FacialBone', add3(fb.pos, [0.2 * hl, 0, 0.3 * hl]), add3(fb.pos, [0.2 * hl, 0, 0.5 * hl]));
+  }
+  for (const S of ['Left', 'Right']) {
+    const P = S === 'Left' ? 'L_' : 'R_';
+    const cl = by.get(S + 'Shoulder');
+    if (!cl) continue;
+    push(cl);
+    const ua = by.get(S + 'Arm'), fa = by.get(S + 'ForeArm'), hand = by.get(S + 'Hand');
+    if (ua) push(ua);
+    if (fa) { push(fa); twist(fa, P + 'Forearm'); synth(P + 'ElbowShareBone', fa.key, fa.pos.slice(), add3(fa.pos, [0, 0, -0.02 * segLen])); }
+    if (hand) {
+      push(hand);
+      for (const f of ['Pinky', 'Ring', 'Middle', 'Index', 'Thumb']) for (let i = 1; i <= 3; i++) { const d = by.get(S + 'Hand' + f + i); if (d) push(d); }
+    }
+    twist(ua, P + 'Upperarm');
+  }
+  push({ key: 'neutral_bone', parent: null, pos: [0, 0, 0], leaf: true, tail: [0, 0, 0], synth: true, qW: [-Math.SQRT1_2, 0, 0, Math.SQRT1_2] });
+  // Ruhe-Ausrichtung
+  for (const d of out) {
+    if (d.qW) continue;
+    let dir = sub3(d.tail || d.pos, d.pos);
+    if (d.key === 'BoneRoot' || d.key === 'FacialBone' || /_Eye$/.test(d.key) || len3(dir) < 1e-6) dir = [0, 1, 0];
+    d.qW = restQuatFor(dir);
+  }
+  return out;
+}
 export function applySkeleton(defs, preset) {
   if (!SKELETONS[preset]) preset = 'mixamo';
   if (preset === 'tripo') {
-    const hips = defs.find((d) => d.key === 'Hips');
-    const out = defs.filter((d) => !d.leaf);
-    const hi = out.indexOf(hips);
-    out.splice(hi + 1, 0, { key: 'Pelvis', parent: 'Hips', pos: hips.pos.slice(), leaf: true, tail: hips.pos.slice(), synth: true });
-    out.unshift({ key: 'BoneRoot', parent: null, pos: hips.pos.slice(), leaf: true, tail: hips.pos.slice(), synth: true });
-    hips.parent = 'BoneRoot';
-    for (const d of out) if (d.parent === 'Hips' && /UpLeg$/.test(d.key)) d.parent = 'Pelvis';
-    const neck = out.find((d) => d.key === 'Neck'), head = out.find((d) => d.key === 'Head');
-    if (neck && head) {
-      out.splice(out.indexOf(head), 0, { key: 'NeckTwist02', parent: 'Neck', pos: lerp3(neck.pos, head.pos, 0.5), leaf: true, tail: head.pos.slice(), synth: true });
-      head.parent = 'NeckTwist02';
-    }
-    defs.length = 0; defs.push(...out);
+    const out = tripoDefs(defs.filter((d) => !d.leaf || d.key === 'HeadTop_End'));
+    const keep = out.filter((d) => d.key !== 'HeadTop_End');
+    defs.length = 0; defs.push(...keep);
   }
-  const NM = { BoneRoot: 'BoneRoot', Pelvis: 'Pelvis', NeckTwist02: 'NeckTwist02' };
-  for (const d of defs) d.name = NM[d.key] || skelName(d.key, preset);
+  for (const d of defs) d.name = d.synth ? d.key : skelName(d.key, preset);
   return defs;
 }
 
@@ -388,7 +456,7 @@ export function initBody(ctx) {
       const hinv = new THREE.Matrix4().copy(holder.matrixWorld).invert();
       const t0 = { p: m.position.clone(), q: m.quaternion.clone(), s: m.scale.clone() };
       // Skelett-Definition
-      const defs = applySkeleton(boneDefs(S.markers, S.regions, S.fingers && (S.regions.armL || S.regions.armR)), S.skel);
+      const defs = applySkeleton(boneDefs(S.markers, S.regions, (S.fingers || S.skel === 'tripo') && (S.regions.armL || S.regions.armR)), S.skel);
       const root = new THREE.Group();
       root.name = 'Armature';
       const boneByKey = new Map();
@@ -399,7 +467,14 @@ export function initBody(ctx) {
         b.name = d.name;
         b.userData.bodyBone = true;
         const pp = d.parent ? posByKey.get(d.parent) : [0, 0, 0];
-        b.position.set(d.pos[0] - pp[0], d.pos[1] - pp[1], d.pos[2] - pp[2]);
+        const qW = new THREE.Quaternion(...(d.qW || [0, 0, 0, 1]));
+        const pd = d.parent ? defs.find((x) => x.key === d.parent) : null;
+        const qP = new THREE.Quaternion(...((pd && pd.qW) || [0, 0, 0, 1]));
+        const qPi = qP.clone().invert();
+        b.position.set(d.pos[0] - pp[0], d.pos[1] - pp[1], d.pos[2] - pp[2]).applyQuaternion(qPi);
+        b.quaternion.copy(qPi.multiply(qW));
+        b.userData.restQ = b.quaternion.toArray();
+        b.userData.restQW = qW.toArray();
         b.updateMatrix();
         (d.parent ? boneByKey.get(d.parent) : root).add(b);
         boneByKey.set(d.key, b);
@@ -514,10 +589,20 @@ export function initBody(ctx) {
     for (const d of defs) {
       const q = touched.get(d.key) || new THREE.Quaternion();
       const v = S.pose[d.id] || 0;
-      if (v) q.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(...d.axis), v * Math.PI / 180));
+      if (v) {
+        const bone = b.boneByKey.get(d.key);
+        const ax = new THREE.Vector3(...d.axis);
+        if (bone && bone.userData.restQW) ax.applyQuaternion(new THREE.Quaternion(...bone.userData.restQW).invert());
+        q.multiply(new THREE.Quaternion().setFromAxisAngle(ax, v * Math.PI / 180));
+      }
       touched.set(d.key, q);
     }
-    for (const [k, q] of touched) { const bone = b.boneByKey.get(k); if (bone) { bone.quaternion.copy(q); bone.updateMatrixWorld(true); } }
+    for (const [k, q] of touched) {
+      const bone = b.boneByKey.get(k);
+      if (!bone) continue;
+      if (bone.userData.restQ) bone.quaternion.fromArray(bone.userData.restQ).multiply(q); else bone.quaternion.copy(q);
+      bone.updateMatrixWorld(true);
+    }
   }
   function resetPose() { S.pose = {}; applyPose(); }
   function testPose() {
@@ -622,6 +707,7 @@ export function initBody(ctx) {
     h += '<div class="ed-row"><button id="b-heat" class="ed-btn toggle sm2' + (S.heat ? ' active' : '') + '"><span class="dot"></span>Einfluss zeigen</button><button id="b-testpose" class="ed-btn sm2">Testpose</button><button id="b-zero" class="ed-btn sm2">Alle auf 0</button></div>';
     h += '<div class="ed-row"><button id="b-back3" class="ed-btn">‹ Zurück</button><button id="b-done" class="ed-btn wide primary-outline">Fertig ✓</button></div>';
     if (S.regions.head) h += '<div class="ed-row"><button id="b-face" class="ed-btn wide">Fertig + Gesichts-Rig starten ›</button></div>';
+    h += '<div class="ed-row"><button id="b-anim" class="ed-btn wide">Fertig + Animation laden ›</button></div>';
     const el = $('#body-s3');
     el.innerHTML = h;
     el.querySelectorAll('.wiz-srow').forEach((row) => {
@@ -646,6 +732,7 @@ export function initBody(ctx) {
     $('#b-back3').addEventListener('click', () => setStep(2));
     $('#b-done').addEventListener('click', () => finish(false));
     $('#b-face')?.addEventListener('click', () => finish(true));
+    $('#b-anim')?.addEventListener('click', () => { ctx.loadAnimation?.(); finish(false); });
   }
   function render() {
     if (!S.active) return;

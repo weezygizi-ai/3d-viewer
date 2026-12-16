@@ -12,6 +12,7 @@ import * as WebGLTextureUtils from 'three/addons/utils/WebGLTextureUtils.js';
 import { initFace, arkitCanon } from './face.js';
 import { initVrm } from './vrm.js';
 import { initBody } from './body-rig.js';
+import { retarget } from './anim-retarget.js';
 
 const $ = (s) => document.querySelector(s);
 const canvas = $('#view');
@@ -473,6 +474,7 @@ const actions = {
   edit: () => { vrmMod.close(); body?.exit(); editor.toggle(); },
   face: () => { vrmMod.close(); body?.exit(); face.toggle(); },
   body: () => { vrmMod.close(); face?.exit(); body.toggle(); },
+  animload: () => openAnimPicker(),
   vrm: () => vrmMod.toggle(),
   export: () => exportGLB(),
   library: () => library.show(),
@@ -1495,7 +1497,68 @@ body = initBody({
   closeOthers: () => { editor.exit(); face?.exit(); vrmMod?.close(); },
   saveToLibrary: (name) => library.saveCurrent(name),
   openFace: () => { vrmMod.close(); face.toggle(); },
+  loadAnimation: () => openAnimPicker(),
 });
+
+// ---------- Animation laden (Tripo / Meshy / Mixamo) ----------
+const animInput = document.getElementById('anim-file');
+function openAnimPicker() {
+  if (!model) { showError('Bitte zuerst ein Modell öffnen.', 2500); return; }
+  animInput.value = '';
+  animInput.click();
+}
+async function parseAnimFile(file) {
+  const buffer = await file.arrayBuffer();
+  const ext = extOf(file.name);
+  if (ext === 'fbx') { const obj = fbxLoader.parse(buffer, ''); return { root: obj, animations: obj.animations || [] }; }
+  const l = makeGltfLoader();
+  const gltf = await new Promise((resolve, reject) => l.parse(buffer, '', resolve, reject));
+  return { root: gltf.scene || (gltf.scenes && gltf.scenes[0]), animations: gltf.animations || [] };
+}
+async function loadAnimationFile(file) {
+  if (!file || !model) return;
+  const ext = extOf(file.name);
+  if (!['glb', 'gltf', 'fbx', 'vrm'].includes(ext)) { showError('„' + file.name + '“ ist keine Animationsdatei.\nBitte eine .glb- oder .fbx-Datei mit Animation wählen (z. B. von Tripo, Meshy oder Mixamo).', 5000); return; }
+  setLoading(true, 'Lade Animation …');
+  hideError();
+  try {
+    await new Promise((r) => setTimeout(r, 30));
+    const src = await parseAnimFile(file);
+    if (!src.root) throw new Error('Die Datei enthält keine Szene.');
+    if (!src.animations.length) { showError('„' + file.name + '“ enthält keine Animation.', 4000); return; }
+    editor.exit(); face?.exit(); body?.exit();
+    if (mixer) { mixer.stopAllAction(); action = null; }
+    setLoading(true, 'Übertrage Animation aufs Skelett …');
+    await new Promise((r) => setTimeout(r, 30));
+    const res = retarget({ source: src.root, clips: src.animations, target: model });
+    src.root.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
+    if (!res.clips.length) { showError('Keine abspielbare Animation gefunden.', 3500); return; }
+    const first = baseClips.length;
+    baseClips = baseClips.concat(res.clips);
+    if (!mixer) mixer = new THREE.AnimationMixer(model);
+    mixer.stopAllAction();
+    mixer.uncacheRoot(model);
+    clips = editor.adaptClips(baseClips);
+    buildAnimUI();
+    $('#clip').value = String(first);
+    playClip(first);
+    animFrozen = false;
+    mixer.update(0);
+    frameModel(true);
+    window.__lastRetarget = { matched: res.matched, targetBones: res.targetBones, sourceBones: res.sourceBones, missing: res.missing, clips: res.clips.map((c) => c.name) };
+    const n = res.clips.length;
+    if (res.matched < 6) showError('Nur ' + res.matched + ' Knochen passen zusammen – die Animation wirkt wahrscheinlich nicht richtig. Tipp: Modell mit „Körper“ (Tripo oder Mixamo) riggen.', 6000);
+    else showToast((n === 1 ? '1 Animation' : n + ' Animationen') + ' geladen und auf ' + res.matched + ' Knochen übertragen. Mit dem Pfeil oben als GLB herunterladen.', 4500);
+  } catch (err) {
+    console.warn(err);
+    if (err && err.code === 'nohips') showError(err.message, 5000);
+    else showError(germanError(err, file.name));
+  } finally {
+    setLoading(false);
+    animInput.value = '';
+  }
+}
+animInput?.addEventListener('change', () => loadAnimationFile(animInput.files && animInput.files[0]));
 
 function rebuildAnimation() {
   if (!mixer || !model) { rigDirty = false; return; }
@@ -1779,4 +1842,4 @@ function showToast(msg, ms = 2500) {
 }
 
 // Für Tests
-window.__viewer = { get body() { return body; }, get vrm() { return vrmMod; }, camera, controls, get clips() { return clips.map((c) => c.name); }, get model() { return model; }, openFiles, editor, face, exportGLB, library, THREE, GLTFLoader, get mixer() { return mixer; }, get action() { return action; }, get rawClips() { return clips; }, get baseClips() { return baseClips; } };
+window.__viewer = { loadAnimationFile, get body() { return body; }, get vrm() { return vrmMod; }, camera, controls, get clips() { return clips.map((c) => c.name); }, get model() { return model; }, openFiles, editor, face, exportGLB, library, THREE, GLTFLoader, get mixer() { return mixer; }, get action() { return action; }, get rawClips() { return clips; }, get baseClips() { return baseClips; } };
