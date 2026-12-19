@@ -1,5 +1,5 @@
 // Service Worker: speichert die App für die Offline-Nutzung.
-const CACHE = '3d-viewer-v10';
+const CACHE = '3d-viewer-v11';
 const ASSETS = [
   './',
   './app.js',
@@ -10,6 +10,7 @@ const ASSETS = [
   './body-weights.js',
   './body-weights-worker.js',
   './anim-retarget.js',
+  './skel-meta.js',
   './vrm.js',
   './vendor/three-vrm/three-vrm.module.min.js',
   './icons/apple-touch-icon.png',

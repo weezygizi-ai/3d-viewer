@@ -75,7 +75,18 @@
           <svg class="i-pause" viewBox="0 0 24 24"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>
           <svg class="i-play" viewBox="0 0 24 24"><path d="M7 4v16l13-8z"/></svg>
         </button>
+        <button id="anim-stop" class="icon-btn" aria-label="Stopp / Ruhepose" title="Stopp / Ruhepose">
+          <svg viewBox="0 0 24 24"><path d="M6 6h12v12H6z"/></svg>
+        </button>
         <select id="clip" aria-label="Animation"></select>
+        <button id="anim-load" class="ed-btn sm2 anim-load-btn" title="Externe Animation laden (GLB/FBX)">+ Laden</button>
+      </div>
+      <div id="anim-chips" class="anim-chips hidden" aria-label="Animationen"></div>
+      <div class="anim-row">
+        <input id="scrub" type="range" min="0" max="1000" value="0" step="1" aria-label="Zeitleiste">
+        <span id="time" class="time">0,0 / 0,0 s</span>
+      </div>
+      <div class="anim-row anim-meta">
         <select id="speed" aria-label="Geschwindigkeit">
           <option value="0.25">0,25×</option>
           <option value="0.5">0,5×</option>
@@ -83,50 +94,79 @@
           <option value="1.5">1,5×</option>
           <option value="2">2×</option>
         </select>
-      </div>
-      <div class="anim-row">
-        <input id="scrub" type="range" min="0" max="1000" value="0" step="1" aria-label="Zeitleiste">
-        <span id="time" class="time">0,0 / 0,0 s</span>
+        <button id="anim-loop" class="ed-btn toggle sm2 active" aria-pressed="true" title="Endlosschleife"><span class="dot"></span>Endlos</button>
+        <button id="anim-close" class="icon-btn small" aria-label="Player ausblenden" title="Player ausblenden"><svg viewBox="0 0 24 24"><path d="M7.4 8.6 12 13.2l4.6-4.6L18 10l-6 6-6-6z"/></svg></button>
       </div>
     </div>
     <div id="editor" class="editor collapsible hidden">
       <div class="ed-row panel-head">
-        <button id="bone-current" class="bone-current">Gelenk wählen …</button>
+        <button id="bone-current" class="bone-current">Knochen wählen …</button>
+        <button id="ed-xray" class="icon-btn small active" aria-pressed="true" title="Skelett-Overlay (X-Ray)" aria-label="Skelett-Overlay"><svg viewBox="0 0 24 24"><path d="M12 2a2 2 0 1 1 0 4 2 2 0 0 1 0-4zm-1 5h2v5l3 3-1.4 1.4L12 13.8l-2.6 2.6L8 15l3-3V7zm-3 11h8v2H8z"/></svg></button>
+        <button id="ed-undo" class="icon-btn small" disabled title="Rückgängig" aria-label="Rückgängig"><svg viewBox="0 0 24 24"><path d="M12.5 8c-2.65 0-5.05 1-6.9 2.6L2 7v9h9l-3.62-3.62A7.95 7.95 0 0 1 20.2 16l2.37-.78A10.5 10.5 0 0 0 12.5 8z"/></svg></button>
         <button class="icon-btn small collapse-btn" aria-expanded="true" title="Minimieren" aria-label="Minimieren"><svg viewBox="0 0 24 24"><path d="M7.4 8.6 12 13.2l4.6-4.6L18 10l-6 6-6-6z"/></svg></button>
         <button id="ed-close" class="icon-btn small" aria-label="Bearbeiten beenden" title="Bearbeiten beenden"><svg viewBox="0 0 24 24"><path d="M19 6.4 17.6 5 12 10.6 6.4 5 5 6.4 10.6 12 5 17.6 6.4 19 12 13.4 17.6 19 19 17.6 13.4 12z"/></svg></button>
+      </div>
+      <div id="ed-anim-bar" class="ed-anim-bar hidden">
+        <span id="ed-anim-status">Animation pausiert</span>
+        <button id="ed-anim-toggle" class="ed-btn sm2">Abspielen</button>
       </div>
       <div class="ed-row">
         <div class="seg">
           <button id="ed-rotate" class="active">Drehen</button>
-          <button id="ed-translate">Verschieben</button>
+          <button id="ed-translate">Position</button>
         </div>
-        <button id="ed-undo" class="ed-btn" disabled title="Rückgängig"><svg viewBox="0 0 24 24"><path d="M12.5 8c-2.65 0-5.05 1-6.9 2.6L2 7v9h9l-3.62-3.62A7.95 7.95 0 0 1 20.2 16l2.37-.78A10.5 10.5 0 0 0 12.5 8z"/></svg><span>Zurück</span></button>
+        <button id="ed-mirror" class="ed-btn toggle sm2" aria-pressed="false" title="Linke und rechte Seite spiegeln"><span class="dot"></span>Spiegeln L↔R</button>
       </div>
-      <div class="ed-row">
-        <button id="ed-rig" class="ed-btn toggle" aria-pressed="false" title="Nur Rig: Gelenke bewegen, Mesh bleibt"><span class="dot"></span>Nur Rig</button>
-        <button id="ed-add-bone" class="ed-btn wide" title="Knochen hinzufügen">+ Knochen</button>
-        <button id="ed-del-bone" class="ed-btn" disabled title="Knochen löschen" aria-label="Knochen löschen"><svg viewBox="0 0 24 24"><path d="M6 19a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg></button>
+      <div id="ed-xyz" class="ed-xyz">
+        <div class="ed-axis" data-axis="x">
+          <button type="button" class="axis-tag axis-x" data-reset-axis="x" title="X auf 0 zurücksetzen">X</button>
+          <input id="ed-ax-x" type="range" min="-180" max="180" step="1" value="0" aria-label="X-Achse">
+          <span id="ed-val-x" class="time">0°</span>
+        </div>
+        <div class="ed-axis" data-axis="y">
+          <button type="button" class="axis-tag axis-y" data-reset-axis="y" title="Y auf 0 zurücksetzen">Y</button>
+          <input id="ed-ax-y" type="range" min="-180" max="180" step="1" value="0" aria-label="Y-Achse">
+          <span id="ed-val-y" class="time">0°</span>
+        </div>
+        <div class="ed-axis" data-axis="z">
+          <button type="button" class="axis-tag axis-z" data-reset-axis="z" title="Z auf 0 zurücksetzen">Z</button>
+          <input id="ed-ax-z" type="range" min="-180" max="180" step="1" value="0" aria-label="Z-Achse">
+          <span id="ed-val-z" class="time">0°</span>
+        </div>
       </div>
       <div id="ed-hint" class="ed-hint hidden"></div>
-      <div id="ed-weights-box" class="ed-weights hidden">
-        <div class="ed-row">
-          <button id="ed-auto" class="ed-btn toggle sm2 active" title="Gewichte automatisch beim Hinzufügen und beim Verschieben im Nur-Rig-Modus berechnen"><span class="dot"></span>Auto-Gewichte</button>
-          <button id="ed-heat" class="ed-btn toggle sm2" title="Gewichte des gewählten Knochens farbig anzeigen"><span class="dot"></span>Anzeigen</button>
-        </div>
-        <div class="ed-row">
-          <button id="ed-weights" class="ed-btn wide sm2" disabled>Gewichte berechnen</button>
-          <button id="ed-weights-all" class="ed-btn wide sm2">Alle neuen Knochen</button>
-        </div>
-        <label class="ed-row ed-slider">
-          <span>Einflussradius</span>
-          <input id="ed-radius" type="range" min="1" max="30" step="0.5" value="6">
-          <span id="ed-radius-val" class="time">6 %</span>
-        </label>
+      <div class="ed-row">
+        <button id="ed-reset-joint" class="ed-btn wide sm2">Knochen zurücksetzen</button>
+        <button id="ed-reset-pose" class="ed-btn wide sm2">Alles zurücksetzen</button>
       </div>
       <div class="ed-row">
-        <button id="ed-reset-joint" class="ed-btn wide">Gelenk zurücksetzen</button>
-        <button id="ed-reset-pose" class="ed-btn wide">Pose zurücksetzen</button>
+        <button id="ed-bake" class="ed-btn wide sm2" title="Aktuelle Pose dauerhaft als neue Ruhepose (Bind-Pose) übernehmen">Als Ruhepose übernehmen (Bake)</button>
       </div>
+      <details id="ed-adv" class="ed-adv">
+        <summary>Erweitert (Nur Rig, + Knochen, Gewichte)</summary>
+        <div class="ed-adv-body">
+          <div class="ed-row">
+            <button id="ed-rig" class="ed-btn toggle sm2" aria-pressed="false" title="Nur Rig: Gelenke bewegen, Mesh bleibt"><span class="dot"></span>Nur Rig</button>
+            <button id="ed-add-bone" class="ed-btn wide sm2" title="Knochen hinzufügen">+ Knochen</button>
+            <button id="ed-del-bone" class="ed-btn sm2" disabled title="Knochen löschen" aria-label="Knochen löschen"><svg viewBox="0 0 24 24"><path d="M6 19a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg></button>
+          </div>
+          <div id="ed-weights-box" class="ed-weights hidden">
+            <div class="ed-row">
+              <button id="ed-auto" class="ed-btn toggle sm2 active" title="Gewichte automatisch beim Hinzufügen und beim Verschieben im Nur-Rig-Modus berechnen"><span class="dot"></span>Auto-Gewichte</button>
+              <button id="ed-heat" class="ed-btn toggle sm2" title="Gewichte des gewählten Knochens farbig anzeigen"><span class="dot"></span>Einfluss zeigen</button>
+            </div>
+            <div class="ed-row">
+              <button id="ed-weights" class="ed-btn wide sm2" disabled>Gewichte berechnen</button>
+              <button id="ed-weights-all" class="ed-btn wide sm2">Alle neuen Knochen</button>
+            </div>
+            <label class="ed-row ed-slider">
+              <span>Einflussradius</span>
+              <input id="ed-radius" type="range" min="1" max="30" step="0.5" value="6">
+              <span id="ed-radius-val" class="time">6 %</span>
+            </label>
+          </div>
+        </div>
+      </details>
       <div class="ed-row">
         <button class="primary ed-export" data-action="export">Als GLB herunterladen</button>
         <button class="secondary ed-export" data-action="save">In App speichern</button>
@@ -300,7 +340,7 @@
       <button class="tool" data-action="bg"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18V3z"/><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/></svg><span>Hell/Dunkel</span></button>
       <button class="tool" data-action="edit" data-toggle><svg viewBox="0 0 24 24"><circle cx="6" cy="18" r="2.5"/><circle cx="12" cy="10" r="2.5"/><circle cx="19" cy="5" r="2.5"/><path d="M6 18l6-8 7-5" stroke="currentColor" stroke-width="2" fill="none"/></svg><span>Gelenke</span></button>
       <button class="tool" data-action="body" data-toggle><svg viewBox="0 0 24 24"><path d="M12 2a2.2 2.2 0 1 1 0 4.4A2.2 2.2 0 0 1 12 2zm-1 5.6h2l4.6 1.2-.5 1.9-3.1-.8V22h-2v-6.5h-1V22H9V9.9l-3.1.8-.5-1.9L10 7.6z"/></svg><span>Körper</span></button>
-      <button class="tool" data-action="animload"><svg viewBox="0 0 24 24"><path d="M4 4h2v16H4zm14 0h2v16h-2zM8 6l9 6-9 6z"/></svg><span>Animation</span></button>
+      <button id="anim-tool" class="tool" data-action="anim"><svg viewBox="0 0 24 24"><path d="M4 4h2v16H4zm14 0h2v16h-2zM8 6l9 6-9 6z"/></svg><span>Animation</span><em id="anim-badge" class="tool-badge hidden"></em></button>
       <button class="tool" data-action="face" data-toggle><svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 18a8 8 0 1 1 0-16 8 8 0 0 1 0 16zm-3.5-9a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zm7 0a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zM12 17.5c2.3 0 4.3-1.4 5.1-3.5H6.9c.8 2.1 2.8 3.5 5.1 3.5z"/></svg><span>Gesicht</span></button>
       <button id="vrm-tool" class="tool hidden" data-action="vrm" data-toggle><svg viewBox="0 0 24 24"><path d="M12 2a5 5 0 0 1 5 5v1a5 5 0 0 1-10 0V7a5 5 0 0 1 5-5zm-2.5 6.2a1 1 0 1 0 0-2 1 1 0 0 0 0 2zm5 0a1 1 0 1 0 0-2 1 1 0 0 0 0 2zM12 11c1 0 1.8-.5 2.2-1.2H9.8C10.2 10.5 11 11 12 11zM4 22c0-4 3.6-7 8-7s8 3 8 7H4z"/></svg><span>VRM</span></button>
       <button class="tool" data-action="fullscreen"><svg viewBox="0 0 24 24"><path d="M4 4h6v2H6v4H4V4zm10 0h6v6h-2V6h-4V4zM4 14h2v4h4v2H4v-6zm14 0h2v6h-6v-2h4v-4z"/></svg><span>Vollbild</span></button>
@@ -312,7 +352,10 @@
   </button>
 
   <div id="bone-picker" class="panel picker hidden">
-    <input id="bone-search" type="search" placeholder="Gelenk suchen …" autocomplete="off" autocapitalize="off" spellcheck="false">
+    <div class="picker-head">
+      <input id="bone-search" type="search" placeholder="Knochen suchen …" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <button id="bone-main-only" class="ed-btn toggle sm2 active" aria-pressed="true" title="Nur Hauptknochen (ohne Finger &amp; Hilfsknochen)"><span class="dot"></span>Hauptknochen</button>
+    </div>
     <div id="bone-list" class="bone-list"></div>
   </div>
 

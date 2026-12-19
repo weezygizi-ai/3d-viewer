@@ -13,6 +13,7 @@ import { initFace, arkitCanon } from './face.js';
 import { initVrm } from './vrm.js';
 import { initBody } from './body-rig.js';
 import { retarget } from './anim-retarget.js';
+import { CATEGORIES, classifyBone, findMirrorBone } from './skel-meta.js';
 
 const $ = (s) => document.querySelector(s);
 const canvas = $('#view');
@@ -127,6 +128,8 @@ let action = null;
 let skeletonHelper = null;
 let paused = false;
 let speed = 1;
+let loopAnim = true;
+let currentClipIdx = 0;
 let homeView = null;
 let wireframe = false;
 let scrubbing = false;
@@ -220,7 +223,8 @@ function disposeModel() {
   });
   if (skeletonHelper) { scene.remove(skeletonHelper); skeletonHelper.dispose(); skeletonHelper = null; }
   if (mixer) { mixer.stopAllAction(); mixer.uncacheRoot(model); }
-  mixer = null; action = null; clips = []; model = null;
+  mixer = null; action = null; clips = []; currentClipIdx = 0; model = null;
+  updateAnimBadge();
 }
 
 function setModel(root, animations, name, vrmObj = null) {
@@ -257,6 +261,7 @@ function setModel(root, animations, name, vrmObj = null) {
 
   if (clips.length) {
     mixer = new THREE.AnimationMixer(model);
+    attachMixerEvents(mixer);
     // Pose des ersten Frames anwenden, damit die Bounding-Box stimmt
     playClip(0);
     mixer.update(0);
@@ -344,39 +349,143 @@ function resetView() {
 }
 
 // ---------- Animation ----------
+function attachMixerEvents(m) {
+  m.addEventListener('finished', () => {
+    if (!loopAnim) {
+      paused = true;
+      if (action) action.paused = true;
+      $('#play').classList.add('paused');
+      editor?.syncAnimBar?.();
+    }
+  });
+}
+function applyLoopMode(act) {
+  if (!act) return;
+  if (loopAnim) { act.setLoop(THREE.LoopRepeat, Infinity); act.clampWhenFinished = false; }
+  else { act.setLoop(THREE.LoopOnce, 1); act.clampWhenFinished = true; }
+}
+function syncClipSelection(i) {
+  currentClipIdx = i;
+  const sel = $('#clip');
+  if (sel && sel.value !== String(i)) sel.value = String(i);
+  const chips = $('#anim-chips');
+  if (chips) {
+    for (const ch of chips.children) ch.classList.toggle('active', +ch.dataset.idx === i);
+  }
+  editor?.syncAnimBar?.();
+}
 function playClip(i) {
   if (!mixer || !clips[i]) return;
   if (action) action.stop();
   action = mixer.clipAction(clips[i]);
   action.reset();
-  action.setLoop(THREE.LoopRepeat, Infinity);
+  applyLoopMode(action);
   action.play();
   action.paused = paused;
   mixer.timeScale = speed;
+  syncClipSelection(i);
 }
-
+function stopAnimToRest() {
+  if (action) { action.stop(); action.time = 0; }
+  paused = true;
+  animFrozen = true;
+  $('#play').classList.add('paused');
+  const d = (clips[currentClipIdx] && clips[currentClipIdx].duration) || 0;
+  $('#scrub').value = 0;
+  $('#time').textContent = '0,0 / ' + fmt1.format(d) + ' s';
+  editor?.restoreRestPose?.();
+  editor?.syncAnimBar?.();
+}
+function updateAnimBadge() {
+  const badge = $('#anim-badge');
+  if (!badge) return;
+  if (clips.length > 0) {
+    badge.textContent = String(clips.length);
+    badge.classList.remove('hidden');
+  } else {
+    badge.classList.add('hidden');
+  }
+}
 function buildAnimUI() {
   const box = $('#anim');
   const sel = $('#clip');
+  const chips = $('#anim-chips');
   sel.innerHTML = '';
-  if (!clips.length) { box.classList.add('hidden'); return; }
+  if (chips) chips.innerHTML = '';
+  updateAnimBadge();
+  if (!clips.length) {
+    box.classList.add('hidden');
+    if (chips) chips.classList.add('hidden');
+    setToolActive('anim', false);
+    return;
+  }
   clips.forEach((c, i) => {
+    const nm = c.name || 'Animation ' + (i + 1);
     const o = document.createElement('option');
     o.value = i;
-    o.textContent = `${c.name || 'Animation ' + (i + 1)} (${fmt1.format(c.duration)} s)`;
+    o.textContent = nm + ' (' + fmt1.format(c.duration) + ' s)';
     sel.appendChild(o);
+    if (chips && clips.length > 1) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'anim-chip' + (i === currentClipIdx ? ' active' : '');
+      btn.dataset.idx = String(i);
+      btn.textContent = nm;
+      btn.addEventListener('click', () => {
+        paused = false;
+        $('#play').classList.remove('paused');
+        unfreezeAnim();
+        playClip(i);
+      });
+      chips.appendChild(btn);
+    }
   });
-  box.classList.remove('hidden');
+  if (chips) chips.classList.toggle('hidden', clips.length <= 1);
+  if (!editor?.active) {
+    box.classList.remove('hidden');
+    setToolActive('anim', true);
+  }
   paused = false;
   $('#play').classList.remove('paused');
+  syncClipSelection(Math.min(currentClipIdx, clips.length - 1));
 }
-
-$('#clip').addEventListener('change', (e) => playClip(+e.target.value));
+$('#clip').addEventListener('change', (e) => {
+  paused = false;
+  $('#play').classList.remove('paused');
+  unfreezeAnim();
+  playClip(+e.target.value);
+});
 $('#speed').addEventListener('change', (e) => { speed = +e.target.value; if (mixer) mixer.timeScale = speed; });
 $('#play').addEventListener('click', () => {
+  if (!clips.length) return;
   paused = !paused;
-  if (action) action.paused = paused;
+  if (!paused) {
+    unfreezeAnim();
+    const d = action ? (action.getClip().duration || 0) : 0;
+    if (!action || !action.isRunning() || (!loopAnim && d > 0 && action.time >= d - 0.01)) {
+      playClip(currentClipIdx);
+    } else {
+      action.paused = false;
+    }
+  } else if (action) {
+    action.paused = true;
+  }
   $('#play').classList.toggle('paused', paused);
+  editor?.syncAnimBar?.();
+});
+$('#anim-stop')?.addEventListener('click', stopAnimToRest);
+$('#anim-loop')?.addEventListener('click', () => {
+  loopAnim = !loopAnim;
+  const btn = $('#anim-loop');
+  btn.classList.toggle('active', loopAnim);
+  btn.setAttribute('aria-pressed', String(loopAnim));
+  btn.lastChild.textContent = loopAnim ? 'Endlos' : '1×';
+  if (action) applyLoopMode(action);
+});
+$('#anim-load')?.addEventListener('click', () => openAnimPicker());
+$('#anim-close')?.addEventListener('click', () => {
+  $('#anim').classList.add('hidden');
+  setToolActive('anim', false);
 });
 const scrub = $('#scrub');
 const startScrub = () => { scrubbing = true; };
@@ -387,21 +496,29 @@ scrub.addEventListener('pointerup', endScrub);
 scrub.addEventListener('touchend', endScrub);
 scrub.addEventListener('change', endScrub);
 scrub.addEventListener('input', () => {
+  if (!clips.length) return;
+  if (!action || !action.isRunning()) {
+    const wasPaused = paused;
+    paused = true;
+    playClip(currentClipIdx);
+    paused = wasPaused;
+  }
   if (!action) return;
+  unfreezeAnim();
   const d = action.getClip().duration || 0;
   action.time = (scrub.value / 1000) * d;
   const wasPaused = action.paused;
   action.paused = false;
   mixer.update(0);
   action.paused = wasPaused;
+  editor?.syncSliders?.();
 });
-
 function updateTimeUI() {
   if (!action) return;
   const d = action.getClip().duration || 0;
-  const t = d ? action.time % d : 0;
+  const t = d ? (loopAnim ? action.time % d : Math.min(action.time, d)) : 0;
   if (!scrubbing) scrub.value = d ? Math.round((t / d) * 1000) : 0;
-  $('#time').textContent = `${fmt1.format(t)} / ${fmt1.format(d)} s`;
+  $('#time').textContent = fmt1.format(t) + ' / ' + fmt1.format(d) + ' s';
 }
 
 // ---------- Infos ----------
@@ -474,6 +591,16 @@ const actions = {
   edit: () => { vrmMod.close(); body?.exit(); editor.toggle(); },
   face: () => { vrmMod.close(); body?.exit(); face.toggle(); },
   body: () => { vrmMod.close(); face?.exit(); body.toggle(); },
+  anim: () => {
+    if (!model) { showError('Bitte zuerst ein Modell öffnen.', 2500); return; }
+    if (!clips.length) { openAnimPicker(); return; }
+    if (editor.active) editor.exit();
+    face?.exit(); body?.exit(); vrmMod?.close();
+    const box = $('#anim');
+    const show = box.classList.contains('hidden');
+    box.classList.toggle('hidden', !show);
+    setToolActive('anim', show);
+  },
   animload: () => openAnimPicker(),
   vrm: () => vrmMod.toggle(),
   export: () => exportGLB(),
@@ -604,32 +731,53 @@ const editor = (() => {
   const st = {
     active: false, bones: [], editable: [], original: new Map(), origInverses: new Map(),
     selected: null, undo: [], mode: 'rotate', rigOnly: false, radius: 0.02, rigOps: [], addCount: 0,
+    mirror: false, xray: true, mainOnly: true, meta: new Map(), modelHeight: 1.7,
   };
   const tc = new TransformControls(camera, canvas);
   tc.setMode('rotate');
   tc.setSpace('local');
-  tc.setSize(1.25);
+  tc.setSize(0.65);
   tc.enabled = false;
   const tcHelper = tc.getHelper();
   scene.add(tcHelper);
   tc.addEventListener('dragging-changed', (e) => { controls.enabled = !e.value; });
-  tc.addEventListener('mouseDown', () => { if (st.selected) beginTransform(); });
-  tc.addEventListener('objectChange', () => { if (rigOp) updateRig(); });
-  tc.addEventListener('mouseUp', () => endTransform());
+  tc.addEventListener('mouseDown', () => { if (st.selected) { pauseForEdit(); beginTransform(); } });
+  tc.addEventListener('objectChange', () => { if (st.selected && st.mirror) applyMirrorFrom(st.selected); if (rigOp) updateRig(); syncSliders(); });
+  tc.addEventListener('mouseUp', () => { endTransform(); syncSliders(); });
 
   const jointsGroup = new THREE.Group();
   scene.add(jointsGroup);
   const jointGeo = new THREE.SphereGeometry(1, 12, 8);
-  const jointMat = new THREE.MeshBasicMaterial({ color: 0x5b7cff, depthTest: false, transparent: true, opacity: 0.9 });
+  const jointMatL = new THREE.MeshBasicMaterial({ color: 0x38bdf8, depthTest: false, transparent: true, opacity: 0.92 });
+  const jointMatR = new THREE.MeshBasicMaterial({ color: 0xfb7185, depthTest: false, transparent: true, opacity: 0.92 });
+  const jointMatC = new THREE.MeshBasicMaterial({ color: 0xfacc15, depthTest: false, transparent: true, opacity: 0.92 });
   const jointAddMat = new THREE.MeshBasicMaterial({ color: 0x2ecc71, depthTest: false, transparent: true, opacity: 0.95 });
-  const jointSelMat = new THREE.MeshBasicMaterial({ color: 0xffb020, depthTest: false, transparent: true, opacity: 1 });
+  const jointSelMat = new THREE.MeshBasicMaterial({ color: 0xff9f1c, depthTest: false, transparent: true, opacity: 1 });
+  const SIDE_HEX = { L: '#38bdf8', R: '#fb7185', C: '#facc15' };
+  const SIDE_COL = { L: new THREE.Color(0x38bdf8), R: new THREE.Color(0xfb7185), C: new THREE.Color(0xfacc15), SEL: new THREE.Color(0xffffff) };
+  function metaOf(b) {
+    if (!b) return { category: 'other', label: '', rawName: '', side: 'C', isMain: true, isHelper: false };
+    let m = st.meta.get(b);
+    if (!m) { m = classifyBone((b.userData && b.userData.name) || b.name || ''); st.meta.set(b, m); }
+    return m;
+  }
+  function matForBone(b, sel) {
+    if (sel) return jointSelMat;
+    if (isAdded(b)) return jointAddMat;
+    const side = metaOf(b).side;
+    return side === 'L' ? jointMatL : side === 'R' ? jointMatR : jointMatC;
+  }
   let jointMeshes = [];
   let ownSkeleton = null;
 
   const list = $('#bone-list');
   const search = $('#bone-search');
   const label = $('#bone-current');
-  const boneName = (b, i) => (b.name || `Knochen ${i + 1}`) + (b.userData.vrmHuman ? ` · ${b.userData.vrmHuman}` : '');
+  const boneName = (b, i) => {
+    const m = metaOf(b);
+    const raw = (b.userData && b.userData.name) || b.name || ('Knochen ' + (i + 1));
+    return m.label && m.label !== raw ? (m.label + ' · ' + raw) : raw;
+  };
   const isAdded = (b) => !!(b && b.userData && b.userData.viewerAdded);
 
   // ---- Hilfen: Skelette ----
@@ -654,8 +802,15 @@ const editor = (() => {
   }
   function refreshBoneLists() {
     st.bones = collectBones();
-    // FBX-Eigenheit: gleichnamige Kind-Knochen (zweites Mesh) nicht doppelt anzeigen
     st.editable = st.bones.filter((b) => !(b.name && b.parent && b.parent.isBone && b.parent.name === b.name));
+    st.meta = new Map();
+    for (const b of st.editable) metaOf(b);
+    if (model) {
+      const bx = new THREE.Box3().setFromObject(model);
+      const sz = bx.getSize(new THREE.Vector3());
+      const h = sz.y / (holder.scale.y || 1);
+      st.modelHeight = (isFinite(h) && h > 0.01) ? h : 1.7;
+    }
   }
 
   // ---- Snapshots / Undo ----
@@ -698,6 +853,22 @@ const editor = (() => {
     else if (e.type === 'add') removeBoneInternal(e.bone);
     else if (e.type === 'weights') { restoreWeights(e.changes); applyState(e.state); }
     else if (e.type === 'delete') e.records.slice().reverse().forEach(reinsertBone);
+    else if (e.type === 'bake') {
+      for (const g of e.geoms) {
+        g.mesh.geometry.attributes.position.array.set(g.pos);
+        g.mesh.geometry.attributes.position.needsUpdate = true;
+        if (g.norm && g.mesh.geometry.attributes.normal) {
+          g.mesh.geometry.attributes.normal.array.set(g.norm);
+          g.mesh.geometry.attributes.normal.needsUpdate = true;
+        }
+        g.mesh.geometry.computeBoundingBox();
+        g.mesh.geometry.computeBoundingSphere();
+      }
+      st.original = e.prevOriginal;
+      st.origInverses = e.prevInverses;
+      applyState(e.state);
+      for (const m of skinnedMeshes()) m.bind(m.skeleton, m.matrixWorld);
+    }
     afterStructureChange(st.selected && st.selected.parent ? st.selected : null);
     updateButtons();
   }
@@ -771,15 +942,245 @@ const editor = (() => {
     return transformSelected((b) => b.position.add(new THREE.Vector3(...vec)));
   }
 
-  function resetJoint() {
-    const b = st.selected;
-    if (!b) { showError('Bitte zuerst ein Gelenk auswählen.', 2500); return; }
+  function pauseForEdit() {
+    if (!animFrozen || !paused) {
+      animFrozen = true;
+      paused = true;
+      if (action) action.paused = true;
+      $('#play').classList.add('paused');
+      syncAnimBar();
+    }
+  }
+  function restoreRestPose() {
+    if (!st.bones.length) return;
+    st.original.forEach(restore);
+    model?.updateMatrixWorld(true);
+    syncSliders();
+  }
+  function syncAnimBar() {
+    const bar = $('#ed-anim-bar');
+    if (!bar) return;
+    if (!st.active || !clips.length) { bar.classList.add('hidden'); return; }
+    bar.classList.remove('hidden');
+    const nm = (clips[currentClipIdx] && clips[currentClipIdx].name) || 'Animation';
+    const playing = !paused && !animFrozen && action && action.isRunning();
+    $('#ed-anim-status').textContent = playing ? ('Animation läuft: ' + nm) : ('Animation pausiert: ' + nm);
+    $('#ed-anim-toggle').textContent = playing ? 'Pause' : 'Abspielen';
+  }
+  function restModelQuat(b) {
+    const q = new THREE.Quaternion();
+    const chain = [];
+    for (let o = b; o && o !== model; o = o.parent) chain.push(o);
+    for (let i = chain.length - 1; i >= 0; i--) {
+      const o = chain[i];
+      const orig = st.original.get(o);
+      q.multiply(orig ? orig.q : o.quaternion);
+    }
+    return q;
+  }
+  function curModelQuat(o) {
+    const qm = new THREE.Quaternion(), qo = new THREE.Quaternion();
+    model.getWorldQuaternion(qm);
+    o.getWorldQuaternion(qo);
+    return qm.invert().multiply(qo);
+  }
+  function applyMirrorFrom(src) {
+    const mb = findMirrorBone(src, st.editable);
+    if (!mb || mb === src) return;
+    model.updateMatrixWorld(true);
+    if (st.mode === 'rotate') {
+      const qDeltaM = curModelQuat(src).multiply(restModelQuat(src).invert());
+      const qMirM = new THREE.Quaternion(qDeltaM.x, -qDeltaM.y, -qDeltaM.z, qDeltaM.w).normalize();
+      const qDesiredM = qMirM.multiply(restModelQuat(mb));
+      const qParM = mb.parent ? curModelQuat(mb.parent) : new THREE.Quaternion();
+      mb.quaternion.copy(qParM.invert().multiply(qDesiredM)).normalize();
+      mb.updateMatrixWorld(true);
+    } else {
+      const dModel = getPosOffsetModel(src);
+      setPosOffsetModel(mb, new THREE.Vector3(-dModel.x, dModel.y, dModel.z));
+    }
+  }
+  function parentModelLinear(b) {
+    model.updateMatrixWorld(true);
+    const mInv = new THREE.Matrix4().copy(model.matrixWorld).invert();
+    const pm = b.parent ? new THREE.Matrix4().multiplyMatrices(mInv, b.parent.matrixWorld) : new THREE.Matrix4();
+    return new THREE.Matrix3().setFromMatrix4(pm);
+  }
+  function getPosOffsetModel(b) {
+    const o = st.original.get(b);
+    if (!o) return new THREE.Vector3();
+    return b.position.clone().sub(o.p).applyMatrix3(parentModelLinear(b));
+  }
+  function setPosOffsetModel(b, dModel) {
     const o = st.original.get(b);
     if (!o) return;
-    transformSelected(() => { b.position.copy(o.p); b.quaternion.copy(o.q); b.scale.copy(o.s); });
+    const inv3 = parentModelLinear(b).invert();
+    b.position.copy(o.p).add(dModel.clone().applyMatrix3(inv3));
+    b.updateMatrixWorld(true);
+  }
+  const axInputs = { x: $('#ed-ax-x'), y: $('#ed-ax-y'), z: $('#ed-ax-z') };
+  const axVals = { x: $('#ed-val-x'), y: $('#ed-val-y'), z: $('#ed-val-z') };
+  const axBox = $('#ed-xyz');
+  function configureAxisRanges() {
+    if (st.mode === 'rotate') {
+      for (const k of ['x', 'y', 'z']) { axInputs[k].min = '-180'; axInputs[k].max = '180'; axInputs[k].step = '1'; }
+    } else {
+      const lim = Math.max(5, Math.round(st.modelHeight * 25));
+      for (const k of ['x', 'y', 'z']) { axInputs[k].min = String(-lim); axInputs[k].max = String(lim); axInputs[k].step = '0.2'; }
+    }
+  }
+  function syncSliders() {
+    if (!axBox) return;
+    const b = st.selected;
+    axBox.classList.toggle('disabled', !b);
+    configureAxisRanges();
+    if (!b) {
+      for (const k of ['x', 'y', 'z']) { axInputs[k].value = '0'; axVals[k].textContent = st.mode === 'rotate' ? '0°' : '0 cm'; }
+      return;
+    }
+    const o = st.original.get(b);
+    if (st.mode === 'rotate') {
+      const dq = o ? o.q.clone().invert().multiply(b.quaternion).normalize() : b.quaternion.clone();
+      const e = new THREE.Euler().setFromQuaternion(dq, 'XYZ');
+      for (const k of ['x', 'y', 'z']) {
+        const deg = Math.round(THREE.MathUtils.radToDeg(e[k]));
+        axInputs[k].value = String(deg);
+        axVals[k].textContent = deg + '°';
+      }
+    } else {
+      const dm = getPosOffsetModel(b);
+      for (const k of ['x', 'y', 'z']) {
+        const cm = +(dm[k] * 100).toFixed(1);
+        axInputs[k].value = String(cm);
+        axVals[k].textContent = fmt1.format(cm) + ' cm';
+      }
+    }
+  }
+  let sliderDragging = false;
+  function applySliderValues() {
+    const b = st.selected;
+    if (!b) return;
+    const o = st.original.get(b);
+    if (st.mode === 'rotate') {
+      const rx = THREE.MathUtils.degToRad(+axInputs.x.value || 0);
+      const ry = THREE.MathUtils.degToRad(+axInputs.y.value || 0);
+      const rz = THREE.MathUtils.degToRad(+axInputs.z.value || 0);
+      const qd = new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz, 'XYZ'));
+      b.quaternion.copy(o ? o.q : new THREE.Quaternion()).multiply(qd).normalize();
+      b.updateMatrixWorld(true);
+      for (const k of ['x', 'y', 'z']) axVals[k].textContent = Math.round(+axInputs[k].value || 0) + '°';
+    } else {
+      const dm = new THREE.Vector3((+axInputs.x.value || 0) / 100, (+axInputs.y.value || 0) / 100, (+axInputs.z.value || 0) / 100);
+      setPosOffsetModel(b, dm);
+      for (const k of ['x', 'y', 'z']) axVals[k].textContent = fmt1.format(+axInputs[k].value || 0) + ' cm';
+    }
+    if (st.mirror) applyMirrorFrom(b);
+    if (rigOp) updateRig();
+  }
+  for (const k of ['x', 'y', 'z']) {
+    const inp = axInputs[k];
+    const startDrag = () => { if (!st.selected || sliderDragging) return; pauseForEdit(); sliderDragging = true; beginTransform(); };
+    const endDrag = () => { if (!sliderDragging) return; sliderDragging = false; endTransform(); };
+    inp.addEventListener('pointerdown', startDrag);
+    inp.addEventListener('touchstart', startDrag, { passive: true });
+    inp.addEventListener('input', () => { if (!st.selected) return; if (!sliderDragging) startDrag(); applySliderValues(); });
+    inp.addEventListener('pointerup', endDrag);
+    inp.addEventListener('touchend', endDrag);
+    inp.addEventListener('change', endDrag);
+  }
+  document.querySelectorAll('#ed-xyz [data-reset-axis]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (!st.selected) return;
+      const k = btn.dataset.resetAxis;
+      pauseForEdit();
+      beginTransform();
+      axInputs[k].value = '0';
+      applySliderValues();
+      endTransform();
+    });
+  });
+  function bakeRestPose() {
+    const meshes = skinnedMeshes();
+    if (!model || !meshes.length) { showError('Kein geskinntes Mesh zum Übernehmen gefunden.', 3000); return; }
+    pauseForEdit();
+    model.updateMatrixWorld(true);
+    const skels = skeletons();
+    for (const sk of skels) sk.update();
+    const geoms = meshes.map((m) => ({
+      mesh: m,
+      pos: new Float32Array(m.geometry.attributes.position.array),
+      norm: m.geometry.attributes.normal ? new Float32Array(m.geometry.attributes.normal.array) : null,
+    }));
+    const prevOriginal = new Map();
+    st.original.forEach((o, b) => prevOriginal.set(b, { p: o.p.clone(), q: o.q.clone(), s: o.s.clone() }));
+    const prevInverses = new Map();
+    st.origInverses.forEach((arr, sk) => prevInverses.set(sk, arr.map((m) => m.clone())));
+    pushUndo({ type: 'bake', geoms, prevOriginal, prevInverses, state: fullState() });
+    const vPos = new THREE.Vector3(), vNorm = new THREE.Vector3();
+    const boneMat = new THREE.Matrix4(), skinMat = new THREE.Matrix4(), normMat = new THREE.Matrix3();
+    const sIdx = new THREE.Vector4(), sWgt = new THREE.Vector4();
+    for (const m of meshes) {
+      const g = m.geometry;
+      const posAttr = g.attributes.position, normAttr = g.attributes.normal;
+      const idxAttr = g.attributes.skinIndex, wgtAttr = g.attributes.skinWeight;
+      if (!posAttr || !idxAttr || !wgtAttr) continue;
+      const sk = m.skeleton; sk.update();
+      const bm = sk.boneMatrices, count = posAttr.count;
+      const newPos = new Float32Array(count * 3);
+      const newNorm = normAttr ? new Float32Array(count * 3) : null;
+      for (let i = 0; i < count; i++) {
+        vPos.fromBufferAttribute(posAttr, i);
+        m.applyBoneTransform(i, vPos);
+        newPos[i * 3] = vPos.x; newPos[i * 3 + 1] = vPos.y; newPos[i * 3 + 2] = vPos.z;
+        if (normAttr) {
+          sIdx.fromBufferAttribute(idxAttr, i); sWgt.fromBufferAttribute(wgtAttr, i);
+          const e = skinMat.elements; for (let k = 0; k < 16; k++) e[k] = 0;
+          const idxs = [sIdx.x, sIdx.y, sIdx.z, sIdx.w], wgts = [sWgt.x, sWgt.y, sWgt.z, sWgt.w];
+          for (let j = 0; j < 4; j++) {
+            const w = wgts[j]; if (w <= 0) continue;
+            boneMat.fromArray(bm, idxs[j] * 16);
+            const be = boneMat.elements; for (let k = 0; k < 16; k++) e[k] += be[k] * w;
+          }
+          skinMat.premultiply(m.bindMatrixInverse).multiply(m.bindMatrix);
+          normMat.getNormalMatrix(skinMat);
+          vNorm.fromBufferAttribute(normAttr, i).applyMatrix3(normMat).normalize();
+          newNorm[i * 3] = vNorm.x; newNorm[i * 3 + 1] = vNorm.y; newNorm[i * 3 + 2] = vNorm.z;
+        }
+      }
+      posAttr.array.set(newPos); posAttr.needsUpdate = true;
+      if (normAttr && newNorm) { normAttr.array.set(newNorm); normAttr.needsUpdate = true; }
+      g.computeBoundingBox(); g.computeBoundingSphere();
+    }
+    model.updateMatrixWorld(true);
+    for (const m of meshes) m.bind(m.skeleton, m.matrixWorld);
+    for (const sk of skels) { sk.calculateInverses(); sk.update(); }
+    st.original = new Map();
+    for (const b of st.bones) st.original.set(b, { p: b.position.clone(), q: b.quaternion.clone(), s: b.scale.clone() });
+    st.origInverses = new Map();
+    for (const sk of skels) st.origInverses.set(sk, sk.boneInverses.map((m) => m.clone()));
+    st.rigOps = []; rigDirty = true;
+    syncSliders(); updateButtons();
+    showToast('Aktuelle Pose als neue Ruhepose übernommen. Jetzt als GLB exportierbar.', 4000);
+  }
+  function resetJoint() {
+    const b = st.selected;
+    if (!b) { showError('Bitte zuerst einen Knochen auswählen.', 2500); return; }
+    const o = st.original.get(b);
+    if (!o) return;
+    pauseForEdit();
+    transformSelected(() => {
+      b.position.copy(o.p); b.quaternion.copy(o.q); b.scale.copy(o.s);
+      if (st.mirror) {
+        const mb = findMirrorBone(b, st.editable);
+        const mo = mb && st.original.get(mb);
+        if (mb && mo) { mb.position.copy(mo.p); mb.quaternion.copy(mo.q); mb.scale.copy(mo.s); mb.updateMatrixWorld(true); }
+      }
+    });
+    syncSliders();
   }
   function resetPose() {
     if (!st.bones.length) return;
+    pauseForEdit();
     pushUndo();
     st.original.forEach(restore);
     if (st.rigOnly) {
@@ -788,8 +1189,9 @@ const editor = (() => {
       st.rigOps = [];
       rigDirty = true;
     }
-  }
 
+    syncSliders();
+  }
   // ---- Skin-Gewichte für hinzugefügte Knochen ----
   const W = { auto: true, radiusPct: 6, heat: false, heatSaved: new Map(), timer: null };
   const heatMat = new THREE.MeshBasicMaterial({ vertexColors: true });
@@ -1152,64 +1554,155 @@ const editor = (() => {
     if (model) buildInfo($('#filename').textContent);
   }
 
-  // ---- Anzeige ----
+  // ---- Anzeige (Farbcodiertes X-Ray-Skelett + gruppierter Knochen-Browser) ----
+  let linePairs = [];
+  let linePositions = null;
+  let lineColors = null;
+  function visibleBones() {
+    const hasMain = st.editable.some((b) => metaOf(b).isMain);
+    if (!st.mainOnly || !hasMain) return st.editable;
+    return st.editable.filter((b) => metaOf(b).isMain || isAdded(b) || b === st.selected);
+  }
   function buildJoints() {
     clearJoints();
     const box = new THREE.Box3().setFromObject(model);
     const size = box.getSize(new THREE.Vector3());
-    st.radius = Math.max(size.x, size.y, size.z) * 0.012 || 0.02;
-    jointMeshes = st.editable.map((b) => {
-      const m = new THREE.Mesh(jointGeo, isAdded(b) ? jointAddMat : jointMat);
-      m.scale.setScalar(st.radius);
+    st.radius = Math.max(size.x, size.y, size.z) * 0.013 || 0.02;
+    const vis = visibleBones();
+    jointMeshes = vis.map((b) => {
+      const sel = b === st.selected;
+      const m = new THREE.Mesh(jointGeo, matForBone(b, sel));
+      m.scale.setScalar(st.radius * (sel ? 1.6 : 1));
       m.renderOrder = 998;
       m.userData.bone = b;
       jointsGroup.add(m);
       return m;
     });
-    if (!skeletonHelper) {
-      ownSkeleton = new THREE.SkeletonHelper(model);
-      ownSkeleton.material.depthTest = false;
+    jointsGroup.visible = st.xray;
+    const visSet = new Set(vis);
+    linePairs = [];
+    for (const b of vis) {
+      let p = b.parent;
+      while (p && p.isBone && !visSet.has(p)) p = p.parent;
+      if (p && p.isBone && visSet.has(p)) linePairs.push([p, b]);
+    }
+    if (linePairs.length) {
+      linePositions = new Float32Array(linePairs.length * 6);
+      lineColors = new Float32Array(linePairs.length * 6);
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(linePositions, 3));
+      geo.setAttribute('color', new THREE.BufferAttribute(lineColors, 3));
+      const mat = new THREE.LineBasicMaterial({ vertexColors: true, depthTest: false, transparent: true, opacity: 0.88 });
+      ownSkeleton = new THREE.LineSegments(geo, mat);
+      ownSkeleton.frustumCulled = false;
       ownSkeleton.renderOrder = 997;
+      ownSkeleton.visible = st.xray;
       scene.add(ownSkeleton);
+    }
+    updateJointOverlay();
+  }
+  const _w0 = new THREE.Vector3(), _w1 = new THREE.Vector3();
+  function updateJointOverlay() {
+    for (const m of jointMeshes) m.userData.bone.getWorldPosition(m.position);
+    if (ownSkeleton && linePairs.length) {
+      for (let i = 0; i < linePairs.length; i++) {
+        const [p, b] = linePairs[i];
+        p.getWorldPosition(_w0); b.getWorldPosition(_w1);
+        const o = i * 6;
+        linePositions[o] = _w0.x; linePositions[o + 1] = _w0.y; linePositions[o + 2] = _w0.z;
+        linePositions[o + 3] = _w1.x; linePositions[o + 4] = _w1.y; linePositions[o + 5] = _w1.z;
+        const c = (b === st.selected || p === st.selected) ? SIDE_COL.SEL : (SIDE_COL[metaOf(b).side] || SIDE_COL.C);
+        lineColors[o] = c.r; lineColors[o + 1] = c.g; lineColors[o + 2] = c.b;
+        lineColors[o + 3] = c.r; lineColors[o + 4] = c.g; lineColors[o + 5] = c.b;
+      }
+      ownSkeleton.geometry.attributes.position.needsUpdate = true;
+      ownSkeleton.geometry.attributes.color.needsUpdate = true;
     }
   }
   function clearJoints() {
     jointMeshes.forEach((m) => jointsGroup.remove(m));
     jointMeshes = [];
-    if (ownSkeleton) { scene.remove(ownSkeleton); ownSkeleton.dispose(); ownSkeleton = null; }
+    linePairs = [];
+    if (ownSkeleton) { scene.remove(ownSkeleton); ownSkeleton.geometry.dispose(); ownSkeleton.material.dispose(); ownSkeleton = null; }
   }
   function buildList() {
     list.innerHTML = '';
-    st.editable.forEach((b, i) => {
-      const li = document.createElement('button');
-      li.className = 'bone-item' + (isAdded(b) ? ' added' : '');
-      li.textContent = boneName(b, i);
-      li.dataset.index = i;
-      li.addEventListener('click', () => { select(b); $('#bone-picker').classList.add('hidden'); });
-      list.appendChild(li);
-    });
-    filterList();
-  }
-  function filterList() {
     const q = search.value.trim().toLowerCase();
-    for (const el of list.children) el.classList.toggle('hidden', !!q && !el.textContent.toLowerCase().includes(q));
+    const hasMain = st.editable.some((b) => metaOf(b).isMain);
+    const onlyMain = st.mainOnly && hasMain && !q;
+    const grouped = new Map(CATEGORIES.map((c) => [c.id, []]));
+    st.editable.forEach((b, i) => {
+      const m = metaOf(b);
+      if (onlyMain && !m.isMain && !isAdded(b) && b !== st.selected) return;
+      const hay = (m.label + ' ' + m.rawName).toLowerCase();
+      if (q && !hay.includes(q)) return;
+      (grouped.get(m.category) || grouped.get('other')).push({ b, i, m });
+    });
+    const selCat = st.selected ? metaOf(st.selected).category : null;
+    for (const cat of CATEGORIES) {
+      const items = grouped.get(cat.id);
+      if (!items || !items.length) continue;
+      const det = document.createElement('details');
+      det.className = 'bone-group';
+      det.open = !!q || onlyMain || cat.id === selCat || !['handL', 'handR', 'other'].includes(cat.id);
+      const sum = document.createElement('summary');
+      const sName = document.createElement('span'); sName.textContent = cat.label;
+      const sCnt = document.createElement('span'); sCnt.className = 'cnt'; sCnt.textContent = String(items.length);
+      sum.appendChild(sName); sum.appendChild(sCnt);
+      det.appendChild(sum);
+      const wrap = document.createElement('div');
+      wrap.className = 'bone-group-items';
+      for (const { b, i, m } of items) {
+        const li = document.createElement('button');
+        li.type = 'button';
+        li.className = 'bone-item' + (isAdded(b) ? ' added' : '') + (b === st.selected ? ' selected' : '');
+        li.dataset.index = String(i);
+        const dot = document.createElement('span'); dot.className = 'b-dot';
+        dot.style.background = isAdded(b) ? '#2ecc71' : (SIDE_HEX[m.side] || '#facc15');
+        const lbl = document.createElement('span'); lbl.className = 'b-lbl'; lbl.textContent = m.label || m.rawName;
+        const raw = document.createElement('span'); raw.className = 'b-raw'; raw.textContent = m.rawName !== m.label ? m.rawName : '';
+        li.appendChild(dot); li.appendChild(lbl); li.appendChild(raw);
+        li.addEventListener('click', () => { select(b); $('#bone-picker').classList.add('hidden'); });
+        wrap.appendChild(li);
+      }
+      det.appendChild(wrap);
+      list.appendChild(det);
+    }
+    if (!list.children.length) {
+      const empty = document.createElement('div');
+      empty.className = 'small'; empty.style.padding = '12px 8px';
+      empty.textContent = 'Kein passender Knochen gefunden.';
+      list.appendChild(empty);
+    }
   }
+  function filterList() { buildList(); }
   search.addEventListener('input', filterList);
-
+  $('#bone-main-only')?.addEventListener('click', () => {
+    st.mainOnly = !st.mainOnly;
+    const btn = $('#bone-main-only');
+    btn.classList.toggle('active', st.mainOnly);
+    btn.setAttribute('aria-pressed', String(st.mainOnly));
+    buildList();
+    if (st.active) buildJoints();
+  });
   function select(b) {
     st.selected = b;
-    if (b) tc.attach(b); else tc.detach();
+    if (b && st.active) tc.attach(b); else tc.detach();
+    if (st.active && b && !jointMeshes.some((m) => m.userData.bone === b)) buildJoints();
     jointMeshes.forEach((m) => {
       const sel = m.userData.bone === b;
-      m.material = sel ? jointSelMat : isAdded(m.userData.bone) ? jointAddMat : jointMat;
-      m.scale.setScalar(st.radius * (sel ? 1.5 : 1));
+      m.material = matForBone(m.userData.bone, sel);
+      m.scale.setScalar(st.radius * (sel ? 1.6 : 1));
     });
     const i = st.editable.indexOf(b);
-    label.textContent = b ? boneName(b, i) : 'Gelenk wählen …';
-    for (const el of list.children) el.classList.toggle('selected', +el.dataset.index === i);
+    label.textContent = b ? boneName(b, i) : 'Knochen wählen …';
+    list.querySelectorAll('.bone-item').forEach((el) => el.classList.toggle('selected', +el.dataset.index === i));
     updateButtons();
     updateHeat();
+    syncSliders();
+    if (st.active) updateJointOverlay();
   }
+
   function weightCount(b) {
     let n = 0;
     for (const m of skinnedMeshes()) {
@@ -1246,6 +1739,19 @@ const editor = (() => {
     tc.setMode(mode);
     $('#ed-rotate').classList.toggle('active', mode === 'rotate');
     $('#ed-translate').classList.toggle('active', mode === 'translate');
+    syncSliders();
+  }
+  function setXray(on) {
+    st.xray = !!on;
+    jointsGroup.visible = st.xray;
+    if (ownSkeleton) ownSkeleton.visible = st.xray;
+    const btn = $('#ed-xray');
+    if (btn) { btn.classList.toggle('active', st.xray); btn.setAttribute('aria-pressed', String(st.xray)); }
+  }
+  function setMirror(on) {
+    st.mirror = !!on;
+    const btn = $('#ed-mirror');
+    if (btn) { btn.classList.toggle('active', st.mirror); btn.setAttribute('aria-pressed', String(st.mirror)); }
   }
   function setRigOnly(on) {
     st.rigOnly = !!on;
@@ -1258,8 +1764,11 @@ const editor = (() => {
     if (!model) { showError('Bitte zuerst ein Modell öffnen.', 2500); return; }
     face?.exit();
     body?.exit();
-    if (!st.bones.length) { showError('Dieses Modell hat keine Knochen/Gelenke zum Bearbeiten.', 3500); return; }
+    if (!st.bones.length) { showError('Dieses Modell hat noch kein Skelett. Tippe unten auf „Körper“, um automatisch ein Körperskelett zu erstellen.', 5000); return; }
     st.active = true;
+    st.mainOnly = st.editable.length > 26;
+    const moBtn = $('#bone-main-only');
+    if (moBtn) { moBtn.classList.toggle('active', st.mainOnly); moBtn.setAttribute('aria-pressed', String(st.mainOnly)); }
     animFrozen = true;
     paused = true;
     if (action) action.paused = true;
@@ -1267,13 +1776,17 @@ const editor = (() => {
     tc.enabled = true;
     buildJoints();
     buildList();
-    select(null);
+    const defBone = st.editable.find((b) => metaOf(b).isMain) || st.editable[0] || null;
+    select(defBone);
     setMode(st.mode);
     setRigOnly(st.rigOnly);
+    setXray(st.xray);
+    setMirror(st.mirror);
     $('#editor').classList.remove('hidden');
     $('#anim').classList.add('hidden');
     document.body.classList.add('editing');
     setToolActive('edit', true);
+    syncAnimBar();
   }
   function exit(silent) {
     if (!st.active && !silent) return;
@@ -1288,7 +1801,7 @@ const editor = (() => {
     $('#editor').classList.add('hidden');
     $('#bone-picker').classList.add('hidden');
     document.body.classList.remove('editing');
-    if (clips.length && model) $('#anim').classList.remove('hidden');
+    if (clips.length && model) { $('#anim').classList.remove('hidden'); setToolActive('anim', true); }
     setToolActive('edit', false);
   }
 
@@ -1296,15 +1809,16 @@ const editor = (() => {
   let down = null;
   canvas.addEventListener('pointerdown', (e) => {
     if (!st.active) return;
-    down = { x: e.clientX, y: e.clientY, t: performance.now(), gizmo: tc.axis !== null || tc.dragging };
+    down = { x: e.clientX, y: e.clientY, t: performance.now(), moved: false };
   });
   canvas.addEventListener('pointerup', (e) => {
     if (!st.active || !down) return;
     const d = down; down = null;
-    if (d.gizmo || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 10 || performance.now() - d.t > 600) return;
+    if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > 10 || performance.now() - d.t > 600) return;
     const rect = canvas.getBoundingClientRect();
     const v = new THREE.Vector3();
-    let best = null, bestD = 30;
+    if (!st.xray) return;
+    let best = null, bestD = 42;
     for (const m of jointMeshes) {
       v.copy(m.position).project(camera);
       if (v.z > 1) continue;
@@ -1317,7 +1831,7 @@ const editor = (() => {
 
   function update() {
     if (!st.active) return;
-    for (const m of jointMeshes) m.userData.bone.getWorldPosition(m.position);
+    updateJointOverlay();
   }
 
   // ---- Animation an das bearbeitete Rig anpassen ----
@@ -1413,6 +1927,22 @@ const editor = (() => {
   $('#ed-undo').addEventListener('click', undo);
   $('#ed-reset-joint').addEventListener('click', resetJoint);
   $('#ed-reset-pose').addEventListener('click', resetPose);
+  $('#ed-bake')?.addEventListener('click', bakeRestPose);
+  $('#ed-xray')?.addEventListener('click', () => setXray(!st.xray));
+  $('#ed-mirror')?.addEventListener('click', () => setMirror(!st.mirror));
+  $('#ed-anim-toggle')?.addEventListener('click', () => {
+    if (!clips.length) return;
+    const playing = !paused && !animFrozen && action && action.isRunning();
+    if (playing) { pauseForEdit(); syncSliders(); }
+    else {
+      paused = false;
+      unfreezeAnim();
+      if (!action || !action.isRunning()) playClip(currentClipIdx);
+      else action.paused = false;
+      $('#play').classList.remove('paused');
+      syncAnimBar();
+    }
+  });
   $('#bone-current').addEventListener('click', () => {
     const p = $('#bone-picker');
     const edTop = $('#editor').getBoundingClientRect().top;
@@ -1439,7 +1969,7 @@ const editor = (() => {
     get bones() { return st.editable.map((b, i) => boneName(b, i)); },
     get selected() { return st.selected; },
     get rigOnly() { return st.rigOnly; },
-    capture, enter, exit, update, undo, resetJoint, resetPose, select, setMode, setRigOnly,
+    capture, enter, exit, update, undo, resetJoint, resetPose, restoreRestPose, bakeRestPose, select, setMode, setRigOnly, setXray, setMirror, syncSliders, syncAnimBar,
     computeWeights, setHeat, weightCount, skinnedMeshes,
     setAuto(v) { W.auto = !!v; updateButtons(); },
     setRadius(p) { W.radiusPct = p; radius.value = p; $('#ed-radius-val').textContent = `${fmt.format(p)} %`; },
@@ -1535,7 +2065,7 @@ async function loadAnimationFile(file) {
     if (!res.clips.length) { showError('Keine abspielbare Animation gefunden.', 3500); return; }
     const first = baseClips.length;
     baseClips = baseClips.concat(res.clips);
-    if (!mixer) mixer = new THREE.AnimationMixer(model);
+    if (!mixer) { mixer = new THREE.AnimationMixer(model); attachMixerEvents(mixer); }
     mixer.stopAllAction();
     mixer.uncacheRoot(model);
     clips = editor.adaptClips(baseClips);
@@ -1576,9 +2106,7 @@ function unfreezeAnim() {
   animFrozen = false;
   if (rigDirty) rebuildAnimation();
 }
-$('#play').addEventListener('click', () => { if (!paused) unfreezeAnim(); });
-$('#clip').addEventListener('change', unfreezeAnim);
-scrub.addEventListener('input', unfreezeAnim);
+// Play/Clip/Scrub rufen unfreezeAnim() bereits direkt auf.
 
 // ---------- Export als GLB ----------
 let currentName = 'modell';
